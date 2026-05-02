@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pip install *)",
+      "Bash(python -c \"import fastapi, openai, uvicorn, pydantic; print\\('all imports OK'\\)\")",
+      "Bash(python -c ' *)",
+      "Bash(python -m uvicorn main:app --host 0.0.0.0 --port 8080 --log-level warning)",
+      "Bash(python -c \"import urllib.request; r=urllib.request.urlopen\\('http://localhost:8080/v1/healthz',timeout=5\\); print\\(r.read\\(\\).decode\\(\\)\\)\")",
+      "Bash(python judge_simulator.py)",
+      "PowerShell(Get-Process -Name python -ErrorAction SilentlyContinue)",
+      "PowerShell(Stop-Process -Force)"
+    ]
+  }
+}
