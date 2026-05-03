@@ -12,9 +12,14 @@ OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 INTENT_MODEL = os.getenv("OPENROUTER_INTENT_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 INTENT_FALLBACK = os.getenv("OPENROUTER_INTENT_FALLBACK", "openai/gpt-oss-120b:free")
 
-INTENT_SYSTEM = """Classify merchant WhatsApp reply into ONE label only:
-JOIN_INTENT, OFFER_HELP, COMPLAINT, POSITIVE_SIGNAL, NEUTRAL
-Return JSON only: {"intent":"...","confidence":0.0}
+INTENT_SYSTEM = """Classify this merchant WhatsApp reply into EXACTLY ONE label:
+JOIN_INTENT     — merchant wants to join/register on the magicpin platform
+OFFER_HELP      — merchant explicitly wants to CREATE or ADD a new marketing offer/promotion/discount
+COMPLAINT       — merchant wants to stop receiving messages, is frustrated, says "not interested"
+POSITIVE_SIGNAL — merchant agrees with, confirms, or says yes to the bot's suggestion
+NEUTRAL         — general question, clinical/operational topic, or anything that doesn't fit above
+
+Return JSON only: {"intent":"LABEL","confidence":0.0}
 """
 
 JOIN_PHRASES = [

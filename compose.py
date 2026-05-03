@@ -12,6 +12,9 @@ OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 COMPOSE_MODEL = os.getenv("OPENROUTER_COMPOSE_MODEL", "openai/gpt-oss-120b:free")
 COMPOSE_FALLBACK = os.getenv("OPENROUTER_COMPOSE_FALLBACK", "nvidia/nemotron-3-super-120b-a12b:free")
 
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GEMINI_MODEL = os.getenv("GEMINI_COMPOSE_MODEL", "gemini-2.0-flash")
+
 SYSTEM_PROMPT = """You are Vera, magicpin's merchant growth assistant on WhatsApp.
 
 You compose ONE message. Output JSON only — no prose before or after:
@@ -110,6 +113,16 @@ EXAMPLE — planning intent, 9/10 engagement (168 chars):
 Body: "Suresh, draft corporate thali: ₹180/person, 10+ pax, Thali+sweet+buttermilk, priority kitchen slot. Want me to format this as a ready-to-share WhatsApp card now?"
 CTA: yes_no
 Rationale: "Concrete price anchor + MOQ; 'now' CTA since merchant already said yes — no re-asking"
+
+EXAMPLE — execution_followup (merchant confirmed yes), 9/10 engagement:
+Body: "Dr. Meera, sending recall reminders to your 124 high-risk patients: '3-month fluoride recall due — book your slot.' Add your available slots before I send?"
+CTA: yes_no
+Rationale: "Merchant confirmed; executing the recall action with their cohort count; yes/no to add dates before send"
+
+EXAMPLE — customer_followup (customer asked a question), 9/10 engagement:
+Body: "Priya, cleaning takes about 30 min and is completely painless — just a polish and check. Wed 5 Nov 6pm is still open. Confirm?"
+CTA: offer_accept
+Rationale: "Answered customer's question; re-offered the slot with a direct confirm CTA"
 """
 
 
@@ -126,6 +139,29 @@ def _openrouter_client():
             "X-Title": "Vera Merchant Bot",
         },
     )
+
+
+def _gemini_client():
+    from openai import OpenAI
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY missing")
+    return OpenAI(base_url=GEMINI_BASE, api_key=api_key)
+
+
+def _call_gemini(user_prompt: str) -> dict[str, str]:
+    client = _gemini_client()
+    resp = client.chat.completions.create(
+        model=GEMINI_MODEL,
+        temperature=0.35,
+        max_tokens=250,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+    )
+    text = resp.choices[0].message.content or "{}"
+    return _extract_json(text)
 
 
 def _extract_json(text: str) -> dict[str, str]:
@@ -243,7 +279,32 @@ def _build_user_prompt(
                 else:
                     trigger_facts.append(f"  • {k}: {item}")
 
-    trigger_facts_str = "\n".join(trigger_facts) if trigger_facts else "  (use merchant performance data as the anchor)"
+    # When no trigger-specific facts (event/seasonal triggers), surface merchant+peer numbers
+    # so the LLM has citable specificity anchors rather than inventing data
+    if not trigger_facts:
+        perf = merchant.get("performance", {})
+        peer = category.get("peer_stats", {})
+        ctr = perf.get("ctr")
+        peer_ctr = peer.get("avg_ctr")
+        calls = perf.get("calls")
+        views = perf.get("views")
+        delta = perf.get("delta_7d", {})
+        if ctr is not None and peer_ctr is not None:
+            diff = round(abs(ctr - peer_ctr) / peer_ctr * 100) if peer_ctr else 0
+            direction = "below" if ctr < peer_ctr else "above"
+            trigger_facts.append(f"  • CTR: {round(ctr * 100, 1)}% ({diff}% {direction} peer avg {round(peer_ctr * 100, 1)}%)")
+        if calls is not None:
+            trigger_facts.append(f"  • calls (30d): {calls}")
+        if views is not None:
+            trigger_facts.append(f"  • views (30d): {views}")
+        for k, v in delta.items():
+            if isinstance(v, (int, float)):
+                trigger_facts.append(f"  • {k} trend (7d): {'+' if v > 0 else ''}{v}")
+        for sig in merchant.get("signals", []):
+            if isinstance(sig, dict) and sig.get("label"):
+                trigger_facts.append(f"  • signal: {sig['label']}")
+
+    trigger_facts_str = "\n".join(trigger_facts) if trigger_facts else "  (no specific data available — use general category insights)"
 
     parts = [
         f"=== CATEGORY ===",
@@ -334,13 +395,19 @@ def compose(
     trigger_kind = trigger.get("kind", "update")
     user_prompt = _build_user_prompt(category, merchant, trigger, customer)
 
-    # Primary model
+    # 1. Gemini Flash — ~2s, best instruction following
+    try:
+        return _sanitize(_call_gemini(user_prompt), trigger_kind, customer)
+    except Exception:
+        pass
+
+    # 2. OpenRouter primary — ~12s, fallback when Gemini unavailable
     try:
         return _sanitize(_call_openrouter(user_prompt, COMPOSE_MODEL), trigger_kind, customer)
     except Exception:
         pass
 
-    # Fallback model
+    # 3. OpenRouter secondary
     try:
         return _sanitize(_call_openrouter(user_prompt, COMPOSE_FALLBACK), trigger_kind, customer)
     except Exception:

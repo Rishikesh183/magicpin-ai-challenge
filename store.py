@@ -20,6 +20,7 @@ class ConversationState:
     customer_id: str | None
     suppression_key: str | None = None
     last_sent_at: datetime | None = None
+    last_bot_message: str | None = None
     message_history: list[str] = field(default_factory=list)
     auto_reply_streak: int = 0
     ended: bool = False
@@ -79,6 +80,10 @@ class InMemoryStore:
             self._conversations[conversation_id] = state
             return state
 
+    def get_conversation(self, conversation_id: str) -> ConversationState | None:
+        with self._lock:
+            return self._conversations.get(conversation_id)
+
     def remember_sent_message(self, conversation_id: str, body: str, sent_at: datetime, suppression_key: str | None = None) -> None:
         with self._lock:
             state = self._conversations.get(conversation_id)
@@ -86,6 +91,7 @@ class InMemoryStore:
                 return
             state.message_history.append(body)
             state.last_sent_at = sent_at
+            state.last_bot_message = body
             if suppression_key:
                 state.suppression_key = suppression_key
 
